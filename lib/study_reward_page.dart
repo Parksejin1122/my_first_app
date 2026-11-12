@@ -1,295 +1,442 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
-/// 세션 완료 이후 저장된 XP를 보여 주는 축하 화면.
-/// XP 저장은 이 화면이 아닌 학습 세션에서 한 번만 처리하세요.
+import 'buddy.dart';
+import 'game_progress.dart';
+import 'study_models.dart';
+import 'study_session_page.dart';
+import 'ui_kit.dart';
+import 'voice.dart';
+
+/// 세션이 끝난 뒤: 결과 요약 → 보너스 상자 → 연속 학습(이번 주) → 한 판 더.
 class StudyRewardPage extends StatefulWidget {
   const StudyRewardPage({
     super.key,
+    required this.sessionId,
     required this.previousXp,
     required this.earnedXp,
-    required this.conceptCount,
-    this.baseXp = 0,
-    this.bonusXp = 0,
-    required this.onContinue,
+    required this.correct,
+    required this.total,
+    required this.bestCombo,
+    required this.filter,
   });
 
+  final String sessionId;
   final int previousXp;
   final int earnedXp;
-  final int conceptCount;
-  final int baseXp;
-  final int bonusXp;
-  final VoidCallback onContinue;
+  final int correct;
+  final int total;
+  final int bestCombo;
+  final SessionFilter filter;
 
   @override
   State<StudyRewardPage> createState() => _StudyRewardPageState();
 }
 
-class _StudyRewardPageState extends State<StudyRewardPage>
-    with TickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final AnimationController _rainController;
+class _StudyRewardPageState extends State<StudyRewardPage> {
+  static const _numStyle = TextStyle(
+    fontSize: 24,
+    fontWeight: FontWeight.w900,
+    color: C.ink,
+  );
+
+  int _step = 0;
+  int? _bonus;
+  bool _opening = false;
+  bool _busy = false;
+  GameProgress? _g;
+
+  bool get _perfect => widget.total > 0 && widget.correct == widget.total;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3600),
+    _load();
+    Voice.speak(
+      _perfect ? '완벽해! 전부 맞혔어!' : '세션 완료! 수고했어!',
+      pitch: BuddyStore.current.pitch,
     );
-    // XP 숫자는 한 번만 증가하고, 보물 비는 화면을 나갈 때까지 반복됩니다.
-    _rainController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 4500),
-    );
-    // 시스템에서 애니메이션을 끈 경우 움직임을 생략합니다.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (MediaQuery.of(context).disableAnimations) {
-        _controller.value = 1;
-      } else {
-        _controller.forward();
-        _rainController.repeat();
-      }
-    });
   }
 
-  @override
-  void dispose() {
-    _rainController.dispose();
-    _controller.dispose();
-    super.dispose();
+  Future<void> _load() async {
+    final g = await GameProgress.load();
+    if (mounted) setState(() => _g = g);
+  }
+
+  Future<void> _openChest() async {
+    if (_bonus != null || _opening) return;
+    setState(() => _opening = true);
+    final bonus = GameProgress.rollBonus();
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    final g = await GameProgress.addBonus(widget.sessionId, bonus);
+    if (!mounted) return;
+    setState(() {
+      _bonus = bonus;
+      _g = g;
+      _opening = false;
+    });
+    Voice.speak('보너스 경험치 $bonus!', pitch: BuddyStore.current.pitch);
+  }
+
+  Future<void> _again() async {
+    setState(() => _busy = true);
+    await startSession(context, filter: widget.filter, replace: true);
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
   Widget build(BuildContext context) {
+    final confetti = _step == 0 || (_step == 1 && _bonus != null);
     return Scaffold(
-      backgroundColor: const Color(0xFF101936),
-      body: Stack(
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          child: SizedBox(
+                            key: ValueKey(_step),
+                            width: double.infinity,
+                            child: _body(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ..._buttons(),
+                ],
+              ),
+            ),
+            if (confetti)
+              Positioned.fill(
+                child: ConfettiBurst(key: ValueKey('c$_step-${_bonus ?? 0}')),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body() {
+    if (_step == 0) return _summary();
+    if (_step == 1) return _chest();
+    return _streak();
+  }
+
+  List<Widget> _buttons() {
+    if (_step == 0) {
+      return [
+        ChunkyButton(label: '계속하기', onTap: () => setState(() => _step = 1)),
+      ];
+    }
+    if (_step == 1) {
+      if (_bonus == null) {
+        return [
+          ChunkyButton(
+            label: _opening ? '여는 중...' : '상자 열기',
+            color: C.purple,
+            shade: C.purpleDark,
+            onTap: _opening ? null : _openChest,
+          ),
+        ];
+      }
+      return [
+        ChunkyButton(label: '계속하기', onTap: () => setState(() => _step = 2)),
+      ];
+    }
+    return [
+      ChunkyButton(
+        label: '한 판 더!',
+        icon: Icons.bolt_rounded,
+        onTap: _busy ? null : _again,
+      ),
+      const SizedBox(height: 10),
+      ChunkyButton(
+        label: '홈으로',
+        color: Colors.white,
+        shade: C.line,
+        border: C.line,
+        textColor: C.blue,
+        onTap: () => Navigator.of(context).pop(),
+      ),
+    ];
+  }
+
+  // ───────────── 1단계: 결과 요약 ─────────────
+
+  Widget _summary() {
+    final rate = widget.total == 0
+        ? 0
+        : (widget.correct * 100 / widget.total).round();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const PopIn(child: BuddyView(mood: Mood.happy, size: 150)),
+        const SizedBox(height: 8),
+        Text(
+          _perfect ? '완벽해!' : '세션 완료!',
+          style: const TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w900,
+            color: C.orange,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _perfect ? '한 번도 안 틀렸어. 이 기세로 한 판 더?' : '틀린 개념은 내일 복습에 다시 나와.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: C.sub, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 22),
+        Row(
+          children: [
+            Expanded(
+              child: PopIn(
+                delayMs: 150,
+                child: _stat(
+                  '획득 XP',
+                  C.yellow,
+                  CountUp(value: widget.earnedXp, prefix: '+', style: _numStyle),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: PopIn(
+                delayMs: 300,
+                child: _stat(
+                  '첫 시도 정답',
+                  C.green,
+                  CountUp(value: rate, suffix: '%', style: _numStyle),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: PopIn(
+                delayMs: 450,
+                child: _stat(
+                  '최고 콤보',
+                  C.orange,
+                  CountUp(value: widget.bestCombo, style: _numStyle),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _stat(String label, Color color, Widget value) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
         children: [
-          Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _rainController,
-              builder: (context, _) => CustomPaint(
-                painter: _TreasureRainPainter(_rainController.value),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
               ),
             ),
           ),
-          SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 26,
-                  vertical: 20,
-                ),
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, _) {
-                    final t = _controller.value;
-                    final progress = Curves.easeOutCubic.transform(
-                      ((t - 0.16) / 0.78).clamp(0.0, 1.0),
-                    );
-                    final shownGain = (widget.earnedXp * progress).round();
-                    final chestLift = math.sin(t * math.pi * 5) *
-                        (1 - t) * 10;
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          '🎉  QUEST COMPLETE  🎉',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Color(0xFFFFDF8E),
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.2,
-                          ),
-                        ),
-                        const SizedBox(height: 22),
-                        Transform.translate(
-                          offset: Offset(0, chestLift),
-                          child: Container(
-                            width: 128,
-                            height: 128,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: const RadialGradient(colors: [
-                                Color(0xFFFFE7A0),
-                                Color(0xFFF8A638),
-                                Color(0xFFB9692C),
-                              ]),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFFFFCE6E)
-                                      .withOpacity(0.48),
-                                  blurRadius: 38,
-                                  spreadRadius: 8,
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.inventory_2_rounded,
-                              color: Color(0xFF73360F),
-                              size: 78,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 30),
-                        Text(
-                          '${widget.conceptCount}개 개념 정복!',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 30,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          '오늘의 보물 상자를 열었어요',
-                          style: TextStyle(
-                            color: Color(0xFFBFC9E9),
-                            fontSize: 15,
-                          ),
-                        ),
-                        const SizedBox(height: 28),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(22),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF243052),
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(
-                              color: const Color(0xFFFFD577),
-                              width: 1.5,
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              const Text(
-                                '획득한 경험치',
-                                style: TextStyle(color: Color(0xFFBBC8ED)),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '+$shownGain XP',
-                                style: const TextStyle(
-                                  color: Color(0xFFFFDD79),
-                                  fontSize: 40,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text('기본 +${widget.baseXp} XP  ·  깜짝 보너스 +${widget.bonusXp} XP',
-                                style: const TextStyle(color: Color(0xFFFFE7AB), fontSize: 13)),
-                              const Text('깜짝 보너스 확률 25% · 하루 최대 30 XP',
-                                style: TextStyle(color: Color(0xFFBBC8ED), fontSize: 11)),
-                              const SizedBox(height: 18),
-                              const Divider(color: Color(0xFF506181)),
-                              const SizedBox(height: 12),
-                              Text(
-                                '${widget.previousXp} XP  +  $shownGain XP',
-                                style: const TextStyle(
-                                  color: Color(0xFFBBC8ED),
-                                  fontSize: 15,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '총 ${widget.previousXp + shownGain} XP',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 25,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 24),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 58,
-                          child: FilledButton(
-                            onPressed: widget.onContinue,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFFFFCB65),
-                              foregroundColor: const Color(0xFF352513),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(18),
-                              ),
-                            ),
-                            child: const Text(
-                              '홈으로 돌아가기',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(15),
             ),
+            child: value,
           ),
         ],
       ),
     );
   }
+
+  // ───────────── 2단계: 보너스 상자 ─────────────
+
+  Widget _chest() {
+    final b = _bonus;
+    final big = (b ?? 0) >= 20;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          b == null ? '보너스 상자 도착!' : '보너스 획득!',
+          style: const TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w900,
+            color: C.purple,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          b == null ? '오늘은 뭐가 들었을까? 눌러서 열어 봐.' : '상자는 세션을 끝낼 때마다 하나씩 나와.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: C.sub, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 26),
+        if (b == null)
+          GestureDetector(
+            onTap: _openChest,
+            child: _Wobble(
+              fast: _opening,
+              child: const Text('🎁', style: TextStyle(fontSize: 120)),
+            ),
+          )
+        else
+          PopIn(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('✨', style: TextStyle(fontSize: 60)),
+                Text(
+                  '+$b XP',
+                  style: const TextStyle(
+                    fontSize: 54,
+                    fontWeight: FontWeight.w900,
+                    color: C.yellowDark,
+                  ),
+                ),
+                if (big)
+                  const Text(
+                    '대박! 큰 게 나왔어!',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      color: C.orange,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ───────────── 3단계: 연속 학습 ─────────────
+
+  Widget _streak() {
+    final g = _g;
+    if (g == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final left = dailyGoalXp - g.todayXp;
+    final message = left <= 0
+        ? '오늘 목표 달성! 내일도 오면 ${g.streak + 1}일 연속이야.'
+        : '오늘 목표까지 $left XP 남았어. 한 판 더 하면 금방이야!';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const PopIn(child: Text('🔥', style: TextStyle(fontSize: 92))),
+        CountUp(
+          value: g.streak,
+          style: const TextStyle(
+            fontSize: 72,
+            height: 1.05,
+            fontWeight: FontWeight.w900,
+            color: C.orange,
+          ),
+        ),
+        const Text(
+          '일 연속 학습',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w900,
+            color: C.orange,
+          ),
+        ),
+        const SizedBox(height: 20),
+        RoundCard(
+          child: Column(
+            children: [
+              WeekStrip(checks: g.weekChecks(), today: g.todayIndex),
+              const Divider(height: 28, color: C.line),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: C.sub,
+                  fontWeight: FontWeight.w700,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: GameBar(value: g.todayXp / dailyGoalXp, color: C.yellow),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '${g.todayXp} / $dailyGoalXp XP',
+              style: const TextStyle(fontWeight: FontWeight.w900, color: C.ink),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
-class _TreasureRainPainter extends CustomPainter {
-  _TreasureRainPainter(this.progress);
+/// 좌우로 흔들리는 효과(보너스 상자).
+class _Wobble extends StatefulWidget {
+  const _Wobble({required this.child, this.fast = false});
 
-  final double progress;
+  final Widget child;
+  final bool fast;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final random = math.Random(4729);
-    for (var i = 0; i < 95; i++) {
-      final x = random.nextDouble() * size.width;
-      // 정수 배속이면 반복 경계(1 → 0)에서도 위치가 끊기지 않습니다.
-      final speed = 1 + (i % 3);
-      final offset = random.nextDouble();
-      final travel = (progress * speed + offset) % 1.0;
-      final y = travel * (size.height + 140) - 70;
-      final r = 3.0 + random.nextDouble() * 6.0;
-      final isGem = i % 5 == 0;
-      final paint = Paint()
-        ..color = isGem
-            ? const Color(0xFF91EEEF).withOpacity(0.85)
-            : const Color(0xFFFFCE69).withOpacity(0.85);
-      if (isGem) {
-        final diamond = Path()
-          ..moveTo(x, y - r * 1.5)
-          ..lineTo(x + r, y)
-          ..lineTo(x, y + r * 1.5)
-          ..lineTo(x - r, y)
-          ..close();
-        canvas.drawPath(diamond, paint);
-      } else {
-        canvas.drawOval(
-          Rect.fromCenter(
-            center: Offset(x, y),
-            width: r * 1.5,
-            height: r * 2,
-          ),
-          paint,
-        );
-        canvas.drawCircle(
-          Offset(x - r * 0.2, y - r * 0.3),
-          r * 0.19,
-          Paint()..color = Colors.white.withOpacity(0.8),
-        );
-      }
-    }
+  State<_Wobble> createState() => _WobbleState();
+}
+
+class _WobbleState extends State<_Wobble> with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    )..repeat(reverse: true);
   }
 
   @override
-  bool shouldRepaint(covariant _TreasureRainPainter oldDelegate) =>
-      oldDelegate.progress != progress;
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, child) => Transform.rotate(
+        angle: (_c.value - 0.5) * (widget.fast ? 0.6 : 0.16),
+        child: child,
+      ),
+      child: widget.child,
+    );
+  }
 }

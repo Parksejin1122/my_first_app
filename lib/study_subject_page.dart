@@ -1,8 +1,13 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import 'buddy.dart';
+import 'game_progress.dart';
+import 'study_models.dart';
+import 'study_session_page.dart';
+import 'ui_kit.dart';
+import 'voice.dart';
+
+/// 과목 → 단원·개념 → 개념 상세. 어느 단계에서든 바로 학습을 시작할 수 있다.
 class StudySubjectPage extends StatefulWidget {
   const StudySubjectPage({super.key});
 
@@ -11,52 +16,77 @@ class StudySubjectPage extends StatefulWidget {
 }
 
 class _StudySubjectPageState extends State<StudySubjectPage> {
-  // 기존 기출 과목별 탭과 동일한 이름·순서·이모지
-  static const subjects = <(String, String)>[
-    ('교육학', '🎓'),
-    ('심리학개론', '🧠'),
-    ('성격심리', '👤'),
-    ('학습심리', '📖'),
-    ('상담이론과 실제', '💬'),
-    ('가족상담', '👨‍👩‍👧‍👦'),
-    ('특수아상담', '🧩'),
-    ('이상심리학', '🩺'),
-    ('심리검사', '📊'),
-    ('진로상담', '🧭'),
-    ('집단상담', '👥'),
-    ('아동심리학', '👶'),
-    ('청소년 심리학', '🧑‍🎓'),
-    ('상담실습', '📝'),
-  ];
-
-  late Future<List<Map<String, dynamic>>> _concepts;
+  List<Concept> _all = const [];
+  Map<String, ConceptProgress> _prog = const {};
 
   @override
   void initState() {
     super.initState();
-    _concepts = _loadConcepts();
+    GameProgress.changes.addListener(_reload);
+    _reload();
   }
 
-  Future<List<Map<String, dynamic>>> _loadConcepts() async {
-    final text = await rootBundle.loadString(
-      'assets/concepts/concepts.json',
-    );
+  @override
+  void dispose() {
+    GameProgress.changes.removeListener(_reload);
+    super.dispose();
+  }
 
-    // 현재 프로젝트의 JSON 최상위 형식은 배열: [ {...}, {...} ]
-    final decoded = jsonDecode(text) as List<dynamic>;
+  Future<void> _reload() async {
+    final all = await StudyRepo.concepts();
+    final prog = await ProgressStore.load();
+    if (!mounted) return;
+    setState(() {
+      _all = all;
+      _prog = prog;
+    });
+  }
 
-    return decoded
-        .map((item) => Map<String, dynamic>.from(item as Map))
+  Widget _card(SubjectInfo s) {
+    final list = _all
+        .where((c) => c.subject == s.name && c.questions.isNotEmpty)
         .toList();
-  }
-
-  void _openPage(String title, Widget body) {
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: Text(title)),
-          body: body,
+    final learned = list.where((c) => (_prog[c.id]?.box ?? 0) > 0).length;
+    final empty = list.isEmpty;
+    return Opacity(
+      opacity: empty ? 0.45 : 1.0,
+      child: RoundCard(
+        padding: const EdgeInsets.all(12),
+        onTap: empty
+            ? null
+            : () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SubjectDetailPage(subject: s),
+                  ),
+                ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(s.emoji, style: const TextStyle(fontSize: 28)),
+            Text(
+              s.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w900,
+                color: C.ink,
+              ),
+            ),
+            Text(
+              empty ? '준비 중' : '$learned / ${list.length} 개념',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: C.sub,
+              ),
+            ),
+            GameBar(
+              value: empty ? 0.0 : learned / list.length,
+              height: 10,
+            ),
+          ],
         ),
       ),
     );
@@ -64,326 +94,303 @@ class _StudySubjectPageState extends State<StudySubjectPage> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _concepts,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('개념 파일을 읽지 못했어요.'),
-                  const SizedBox(height: 8),
-                  SelectableText('${snapshot.error}'),
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: () {
-                      setState(() => _concepts = _loadConcepts());
-                    },
-                    child: const Text('다시 시도'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
-        final concepts = snapshot.data!;
-
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 30),
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
           children: [
             const Text(
               '과목별 학습',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 8),
-            const Text('과목 → 단원 → 개념을 선택해 주세요.'),
-            const SizedBox(height: 24),
-            for (final (subject, emoji) in subjects)
-              Builder(
-                builder: (context) {
-                  final subjectConcepts = concepts
-                      .where((c) => c['subject'] == subject)
-                      .toList();
-
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 10,
-                      ),
-                      leading: Text(
-                        emoji,
-                        style: const TextStyle(fontSize: 28),
-                      ),
-                      title: Text(
-                        subject,
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      subtitle: Text(
-                        subjectConcepts.isEmpty
-                            ? '개념 준비 중'
-                            : '개념 ${subjectConcepts.length}개',
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      enabled: subjectConcepts.isNotEmpty,
-                      onTap: subjectConcepts.isEmpty
-                          ? null
-                          : () => _openPage(
-                                subject,
-                                _UnitList(
-                                  subject: subject,
-                                  concepts: subjectConcepts,
-                                ),
-                              ),
-                    ),
-                  );
-                },
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w900,
+                color: C.ink,
               ),
+            ),
+            const SizedBox(height: 12),
+            const BuddySays(
+              text: '약한 과목부터 골라 볼까? 과목을 누르면 단원이 나와.',
+              size: 64,
+            ),
+            const SizedBox(height: 16),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 1.05,
+              children: [for (final s in subjects) _card(s)],
+            ),
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 }
 
-class _UnitList extends StatelessWidget {
-  const _UnitList({
-    required this.subject,
-    required this.concepts,
-  });
+class SubjectDetailPage extends StatefulWidget {
+  const SubjectDetailPage({super.key, required this.subject});
 
-  final String subject;
-  final List<Map<String, dynamic>> concepts;
+  final SubjectInfo subject;
 
   @override
-  Widget build(BuildContext context) {
-    // JSON에 처음 등장하는 단원 순서를 유지한다.
-    final units = <String, List<Map<String, dynamic>>>{};
+  State<SubjectDetailPage> createState() => _SubjectDetailPageState();
+}
 
-    for (final concept in concepts) {
-      final unit = concept['unit'] as String;
-      units.putIfAbsent(unit, () => []).add(concept);
-    }
+class _SubjectDetailPageState extends State<SubjectDetailPage> {
+  List<Concept> _list = const [];
+  Map<String, ConceptProgress> _prog = const {};
 
-    return ListView(
-      padding: const EdgeInsets.all(20),
+  @override
+  void initState() {
+    super.initState();
+    GameProgress.changes.addListener(_reload);
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    GameProgress.changes.removeListener(_reload);
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final all = await StudyRepo.concepts();
+    final prog = await ProgressStore.load();
+    if (!mounted) return;
+    setState(() {
+      _list = all
+          .where((c) =>
+              c.subject == widget.subject.name && c.questions.isNotEmpty)
+          .toList();
+      _prog = prog;
+    });
+  }
+
+  Widget _level(int box) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          '$subject의 단원',
-          style: const TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-        const SizedBox(height: 16),
-        for (final entry in units.entries)
-          Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            child: ListTile(
-              title: Text(
-                entry.key,
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              subtitle: Text('개념 ${entry.value.length}개'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(title: Text(entry.key)),
-                      body: _ConceptList(
-                        subject: subject,
-                        unit: entry.key,
-                        concepts: entry.value,
-                      ),
-                    ),
-                  ),
-                );
-              },
+        for (var i = 0; i < reviewDays.length; i++)
+          Container(
+            width: 8,
+            height: 8,
+            margin: const EdgeInsets.only(left: 3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: i < box ? C.green : C.line,
             ),
           ),
       ],
     );
   }
-}
 
-class _ConceptList extends StatelessWidget {
-  const _ConceptList({
-    required this.subject,
-    required this.unit,
-    required this.concepts,
-  });
-
-  final String subject;
-  final String unit;
-  final List<Map<String, dynamic>> concepts;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Text(
-          '$subject > $unit',
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
+  Widget _conceptCard(Concept c) {
+    final p = _prog[c.id];
+    final box = p?.box ?? 0;
+    final sub = box == 0
+        ? '새 개념 · 문제 ${c.questions.length}개'
+        : '문제 ${c.questions.length}개 · 다음 복습 ${p?.due ?? ''}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: RoundCard(
+        padding: const EdgeInsets.all(14),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ConceptDetailPage(concept: c),
           ),
         ),
-        const SizedBox(height: 16),
-        for (final concept in concepts)
-          Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            child: ListTile(
-              title: Text(
-                concept['title'] as String,
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(
-                        title: Text(concept['title'] as String),
-                      ),
-                      body: _ConceptDetail(concept: concept),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.title,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: C.ink,
                     ),
                   ),
-                );
-              },
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _ConceptDetail extends StatelessWidget {
-  const _ConceptDetail({required this.concept});
-
-  final Map<String, dynamic> concept;
-
-  String _questionText(Map<String, dynamic> question) {
-    final type = question['type'] as String;
-
-    if (type == 'blank_choice' || type == 'blank_input') {
-      final parts = (question['parts'] as List).cast<String>();
-      final buffer = StringBuffer();
-
-      for (var i = 0; i < parts.length; i++) {
-        buffer.write(parts[i]);
-        if (i < parts.length - 1) buffer.write('【   】');
-      }
-
-      return buffer.toString();
-    }
-
-    return (question['prompt'] as String?) ?? '';
-  }
-
-  String _answerText(Map<String, dynamic> question) {
-    final answer = question['answer'];
-    if (answer is String) return answer;
-
-    final answers = question['answers'];
-    if (answers is List) {
-      return answers.map((item) => item.toString()).join(' / ');
-    }
-
-    final keyPoints = question['keyPoints'];
-    if (keyPoints is List) {
-      return keyPoints.map((item) => item.toString()).join('\n');
-    }
-
-    return '답이 등록되지 않았어요.';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final questions = (concept['questions'] as List)
-        .map((item) => Map<String, dynamic>.from(item as Map))
-        .toList();
-
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Text(
-          '${concept['subject']} > ${concept['unit']}',
-          style: const TextStyle(color: Colors.black54),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          concept['title'] as String,
-          style: const TextStyle(
-            fontSize: 26,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-        const SizedBox(height: 18),
-
-        // 먼저 본문 카드 표시
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: SelectableText(
-              concept['explanation'] as String,
-              style: const TextStyle(fontSize: 17, height: 1.65),
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 24),
-        Text(
-          '연습 문제 ${questions.length}개',
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 8),
-        const Text('문제를 눌러 핵심 답을 확인하세요.'),
-        const SizedBox(height: 12),
-
-        for (var i = 0; i < questions.length; i++)
-          Card(
-            key: ValueKey(questions[i]['id']),
-            margin: const EdgeInsets.only(bottom: 10),
-            child: ExpansionTile(
-              title: Text(
-                '${i + 1}. ${_questionText(questions[i])}',
-              ),
-              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              expandedCrossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '핵심 답',
-                  style: TextStyle(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 6),
-                SelectableText(_answerText(questions[i])),
-                if ((questions[i]['explanation'] as String?)?.isNotEmpty ??
-                    false) ...[
-                  const SizedBox(height: 12),
-                  SelectableText(
-                    questions[i]['explanation'] as String,
+                  const SizedBox(height: 4),
+                  Text(
+                    sub,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: C.sub,
+                    ),
                   ),
                 ],
+              ),
+            ),
+            _level(box),
+            const SizedBox(width: 6),
+            const Icon(Icons.chevron_right_rounded, color: C.sub),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.subject;
+    final units = <String>[];
+    for (final c in _list) {
+      if (!units.contains(c.unit)) units.add(c.unit);
+    }
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(title: Text('${s.emoji} ${s.name}')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        children: [
+          ChunkyButton(
+            label: '이 과목 학습 시작',
+            icon: Icons.play_arrow_rounded,
+            onTap: _list.isEmpty
+                ? null
+                : () => startSession(
+                      context,
+                      filter: SessionFilter(subject: s.name),
+                    ),
+          ),
+          const SizedBox(height: 18),
+          for (final u in units) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    u,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: C.ink,
+                    ),
+                  ),
+                ),
+                ChunkyButton(
+                  label: '단원 학습',
+                  expand: false,
+                  height: 36,
+                  fontSize: 13,
+                  color: C.blue,
+                  shade: C.blueDark,
+                  onTap: () => startSession(
+                    context,
+                    filter: SessionFilter(subject: s.name, unit: u),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            for (final c in _list)
+              if (c.unit == u) _conceptCard(c),
+            const SizedBox(height: 12),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class ConceptDetailPage extends StatelessWidget {
+  const ConceptDetailPage({super.key, required this.concept});
+
+  final Concept concept;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = concept;
+    final counts = <String, int>{};
+    for (final q in c.questions) {
+      counts[q.label] = (counts[q.label] ?? 0) + 1;
+    }
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(title: Text(c.unit)),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        children: [
+          const BuddySays(
+            text: '소리 내서 읽고, 안 보고 써 보는 게 제일 잘 외워져.',
+            size: 64,
+          ),
+          const SizedBox(height: 16),
+          RoundCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  c.title,
+                  style: const TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w900,
+                    color: C.ink,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  c.explanation,
+                  style: const TextStyle(fontSize: 16, height: 1.7, color: C.ink),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () => Voice.speak(
+                      '${c.title}. ${c.explanation}',
+                      pitch: BuddyStore.current.pitch,
+                      force: true,
+                    ),
+                    icon: const Icon(Icons.volume_up_rounded, size: 20),
+                    label: const Text('읽어 줘'),
+                  ),
+                ),
               ],
             ),
           ),
-      ],
+          const SizedBox(height: 16),
+          const Text(
+            '이 개념의 문제',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w900,
+              color: C.ink,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final e in counts.entries)
+                Pill(
+                  text: '${e.key} ${e.value}',
+                  color: C.blueDark,
+                  bg: C.blueSoft,
+                ),
+            ],
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          child: ChunkyButton(
+            label: '이 개념만 학습하기',
+            icon: Icons.play_arrow_rounded,
+            onTap: () => startSession(
+              context,
+              filter: SessionFilter(conceptIds: [c.id]),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

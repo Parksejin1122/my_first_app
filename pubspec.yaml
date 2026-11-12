@@ -1,6 +1,5 @@
-
 name: my_first_app
-description: "A new Flutter project."
+description: "Study Flow - 전문상담 임용 학습 앱"
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -15,6 +14,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   syncfusion_flutter_pdfviewer: ^34.2.9
   shared_preferences: ^2.5.5
+  flutter_tts: ^4.2.0
 
 dev_dependencies:
   flutter_test:
@@ -28,3 +28,4 @@ flutter:
   assets:
     - assets/exams/
     - assets/concepts/
+    - assets/characters/
