@@ -166,6 +166,7 @@ class ExamAnswer {
     required this.check,
     required this.checkNote,
     required this.fromImage,
+    required this.anyOrder,
   });
 
   factory ExamAnswer.fromJson(Map<String, dynamic> j) {
@@ -184,6 +185,7 @@ class ExamAnswer {
       check: j['check'] == true,
       checkNote: _str(j['checkNote']),
       fromImage: j['fromImage'] == true,
+      anyOrder: j['anyOrder'] == true,
     );
   }
 
@@ -196,6 +198,9 @@ class ExamAnswer {
 
   /// 그림을 읽어서 쓴 답.
   final bool fromImage;
+
+  /// 답을 쓰는 순서가 상관없는 문항.
+  final bool anyOrder;
 }
 
 /// 기출 문항 전체.

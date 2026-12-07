@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'buddy.dart';
+import 'exam_short_session_page.dart';
 import 'game_progress.dart';
 import 'study_models.dart';
 import 'study_session_page.dart';
@@ -92,6 +93,8 @@ class _StudyHomePageState extends State<StudyHomePage> {
               ),
               const SizedBox(height: 18),
               _startCard(g, s),
+              const SizedBox(height: 14),
+              const ExamShortHomeCard(),
               const SizedBox(height: 22),
               _title('이번 주 연속 학습'),
               RoundCard(
